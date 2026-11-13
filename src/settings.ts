@@ -3,7 +3,10 @@ import { type CheckboxNumericValue, type globalConfigSchematics } from "./config
 
 export interface GenerationOptions {
   think?: boolean | "low" | "medium" | "high";
+  keep_alive?: number;
   options?: {
+    stop?: string[];
+    num_ctx?: number;
     temperature?: number;
     top_p?: number;
     num_predict?: number;
@@ -39,11 +42,27 @@ export function resolveGenerationOptions(
     default: throw new Error("Select a valid Thinking mode.");
   }
 
+  const keepAlive = optionalNumber(config.get("keepAliveOption"), "Keep Alive", -1, 2147483647, true);
+  if (keepAlive !== undefined) result.keep_alive = keepAlive;
+
   const options: NonNullable<GenerationOptions["options"]> = {};
+  let stopStrings: unknown = config.get("stopStrings");
+  if (typeof stopStrings === "string") {
+    try {
+      stopStrings = stopStrings.trim() ? JSON.parse(stopStrings) : [];
+    } catch {
+      throw new Error("Enter Stop Strings as a JSON array of non-empty strings.");
+    }
+  }
+  if (!Array.isArray(stopStrings) || stopStrings.some(value => typeof value !== "string" || !value.length)) {
+    throw new Error("Stop Strings must be a list of non-empty strings.");
+  }
+  if (stopStrings.length) options.stop = stopStrings;
+  options.num_ctx = optionalNumber(config.get("contextLengthOption"), "Context Length", 1, 2147483647, true);
   options.temperature = optionalNumber(config.get("temperatureOption"), "Temperature", 0, 2);
-  options.num_predict = optionalNumber(config.get("maxTokensOption"), "Limit Response Length", -1, 2147483647, true);
+  options.num_predict = optionalNumber(config.get("maxTokensOption"), "Response Length", -1, 2147483647, true);
   if (options.num_predict === 0) {
-    throw new Error("Limit Response Length must be a positive integer or -1.");
+    throw new Error("Response Length must be a positive integer or -1.");
   }
   options.top_k = optionalNumber(config.get("topKOption"), "Top K Sampling", 0, 2147483647, true);
   options.repeat_penalty = optionalNumber(config.get("repeatPenaltyOption"), "Repeat Penalty", 0);

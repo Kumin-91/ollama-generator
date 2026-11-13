@@ -2,7 +2,7 @@ import {
   type LLMGenInfo, type LLMPredictionStopReason,
   type PredictionLoopHandlerController, type PredictionProcessContentBlockController,
 } from "@lmstudio/sdk";
-import { type OllamaGenerationResult } from "./ollama-client";
+import { EMPTY_RESPONSE_MESSAGE, type OllamaGenerationResult } from "./ollama-client";
 
 export function createLoopRenderer(ctl: PredictionLoopHandlerController, model: string, contextUsage: boolean) {
   let block: PredictionProcessContentBlockController | undefined;
@@ -45,6 +45,10 @@ export function createLoopRenderer(ctl: PredictionLoopHandlerController, model: 
     toolBlock: answerBlock,
     attachGenInfo(result: OllamaGenerationResult, contextLength?: number, reason?: LLMPredictionStopReason) {
       const info = nativeGenerationInfo(model, result, contextUsage, contextLength, reason);
+      if (!lastBlock && !result.toolCalls.length && !reason && !ctl.abortSignal.aborted) {
+        lastBlock = ctl.createContentBlock({ includeInContext: false });
+        lastBlock.appendText(EMPTY_RESPONSE_MESSAGE);
+      }
       lastBlock?.attachGenInfo(info);
       if (contextUsage && !result.toolCalls.length && !reason && !ctl.abortSignal.aborted) {
         const used = info.stats.totalTokensCount;

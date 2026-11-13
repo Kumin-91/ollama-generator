@@ -5,25 +5,36 @@ import { resolveGenerationConfig } from "./config";
 import { createLoopRenderer } from "./loop-renderer";
 import { executeLoopTool, openToolSession, prepareLoopTools } from "./loop-tools";
 import { withAbort } from "./abort";
-import { generateOllama, getOllamaContextLength, type OllamaGenerationResult } from "./ollama-client";
+import { EMPTY_RESPONSE_MESSAGE, generateOllama, getOllamaContextLength, type OllamaGenerationResult } from "./ollama-client";
 import { toOllamaMessages } from "./ollama-messages";
 
 export async function generate(ctl: GeneratorController, history: Chat) {
   if (ctl.abortSignal.aborted) return;
   try {
     const { settings, options, timeoutMs } = resolveGenerationConfig(ctl);
+    const messages = await toOllamaMessages(history, ctl.client, ctl.abortSignal);
+    const callIds = new Set(messages.flatMap(message => message.tool_calls?.map(call => call.id) ?? []));
+    let hasOutput = false;
     const { toolCalls } = await generateOllama({
       settings,
-      messages: await toOllamaMessages(history, ctl.client, ctl.abortSignal),
+      messages,
       tools: ctl.getToolDefinitions(),
       options, timeoutMs,
       signal: ctl.abortSignal,
-      onThinking: text => ctl.fragmentGenerated(text, { reasoningType: "reasoning" }),
-      onContent: text => ctl.fragmentGenerated(text),
+      onThinking: text => {
+        hasOutput = true;
+        ctl.fragmentGenerated(text, { reasoningType: "reasoning" });
+      },
+      onContent: text => {
+        hasOutput = true;
+        ctl.fragmentGenerated(text);
+      },
     });
+    if (!hasOutput && !toolCalls.length) throw new Error(EMPTY_RESPONSE_MESSAGE);
     // Report validated tool calls only after the stream completes successfully.
     for (const call of toolCalls) {
       ctl.abortSignal.throwIfAborted();
+      call.id = uniqueToolCallId(call.id, callIds);
       ctl.toolCallGenerationStarted({ toolCallId: call.id });
       const { name, arguments: args } = call.function;
       ctl.toolCallGenerationNameReceived(name);
@@ -34,6 +45,13 @@ export async function generate(ctl: GeneratorController, history: Chat) {
     // Finish normally on user cancellation so partial output stays without a failure banner.
     if (!ctl.abortSignal.aborted) throw error;
   }
+}
+
+// Keep new tool calls distinct from saved history and earlier tool rounds.
+function uniqueToolCallId(id: string, used: Set<string>): string {
+  while (used.has(id)) id = randomUUID();
+  used.add(id);
+  return id;
 }
 
 const identifier = `${owner}/${name}`;
@@ -74,8 +92,8 @@ export async function predict(ctl: PredictionLoopHandlerController) {
       if (!result.toolCalls.length) {
         const contextLength = contextUsage
           ? await getOllamaContextLength(settings, ctl.abortSignal) : undefined;
-        ctl.abortSignal.throwIfAborted();
         renderer.attachGenInfo(result, contextLength);
+        ctl.abortSignal.throwIfAborted();
         break;
       }
       if (toolRounds >= maxToolRounds) {
@@ -87,9 +105,7 @@ export async function predict(ctl: PredictionLoopHandlerController) {
       renderer.attachGenInfo(result);
       messages.push({ role: "assistant", ...renderer.message(), tool_calls: result.toolCalls });
       for (const call of result.toolCalls) {
-        // Preserve unambiguous saved history when a server reuses IDs between rounds.
-        if (callIds.has(call.id)) call.id = randomUUID();
-        callIds.add(call.id);
+        call.id = uniqueToolCallId(call.id, callIds);
         messages.push(await executeLoopTool(ctl, toolBlock, call, tools.byName.get(call.function.name), callId++));
       }
     }

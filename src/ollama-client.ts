@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type GenerationOptions, type OllamaSettings } from "./settings";
 
 export const DEFAULT_REQUEST_TIMEOUT_SECONDS = 600;
+export const EMPTY_RESPONSE_MESSAGE = "The model returned no output. Try again or check the model settings.";
 const MAX_STREAM_LINE_BYTES = 1024 * 1024;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_TOOL_CALLS = 128;
@@ -81,7 +82,14 @@ function parseToolCall(value: unknown): OllamaToolCall {
   };
 }
 
-function parseChunk(line: string): OllamaChunk {
+function remoteError(message: string, apiKey?: string): Error {
+  const masked = (apiKey ? message.split(apiKey).join("[REDACTED]") : message)
+    .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer [REDACTED]")
+    .replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
+  return new Error(masked.length > 500 ? `${masked.slice(0, 497)}...` : masked);
+}
+
+function parseChunk(line: string, apiKey?: string): OllamaChunk {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -89,7 +97,7 @@ function parseChunk(line: string): OllamaChunk {
     throw new Error("Ollama returned invalid streaming JSON.");
   }
   if (!isRecord(value)) throw new Error("Ollama returned an invalid stream packet.");
-  if (typeof value.error === "string") throw new Error(`Ollama: ${value.error}`);
+  if (typeof value.error === "string") throw remoteError(`Ollama: ${value.error}`, apiKey);
   if (typeof value.done !== "boolean" || (value.message === undefined && !value.done)) {
     throw new Error("Ollama returned an invalid stream packet.");
   }
@@ -121,16 +129,24 @@ async function requestOllama(
   signal: AbortSignal,
 ): Promise<Response> {
   signal.throwIfAborted();
-  const response = await fetch(`${settings.serverUrl}/api/${endpoint}`, {
-    method: body === undefined ? "GET" : "POST",
-    redirect: "manual",
-    headers: {
-      "Content-Type": "application/json",
-      ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify({ model: settings.model, ...body }),
-    signal,
-  });
+  const payload = body === undefined ? undefined : JSON.stringify({ model: settings.model, ...body });
+  let response: Response;
+  try {
+    response = await fetch(`${settings.serverUrl}/api/${endpoint}`, {
+      method: body === undefined ? "GET" : "POST",
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/json",
+        ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
+      },
+      body: payload,
+      signal,
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error("Could not connect to Ollama. Check the Server URL, network, TLS certificate, and server status.");
+  }
   if (response.status >= 300 && response.status < 400) {
     void response.body?.cancel().catch(() => {});
     throw new Error("Ollama redirected the request. Enter the final server URL.");
@@ -138,9 +154,20 @@ async function requestOllama(
   if (!response.ok) {
     const error: unknown = await readJson(response, signal).catch(() => null);
     signal.throwIfAborted();
-    throw new Error(isRecord(error) && typeof error.error === "string"
-      ? `Ollama (${response.status}): ${error.error}`
-      : `Ollama request failed (HTTP ${response.status}).`);
+    const hints: Record<number, string> = {
+      400: "Check the model name and request options.",
+      401: "Check the API key.",
+      403: "Check the API key permissions and model access.",
+      404: "Check the Server URL and model name.",
+      429: "The server rate limit or quota was exceeded. Try again later.",
+    };
+    const hint = hints[response.status] ?? (response.status >= 500
+      ? "The server failed to process the request. Check its status or try again later."
+      : "Check the Server URL and request options.");
+    const message = isRecord(error) && typeof error.error === "string"
+      ? `Ollama (${response.status}): ${error.error} ${hint}`
+      : `Ollama request failed (HTTP ${response.status}). ${hint}`;
+    throw remoteError(message, settings.apiKey);
   }
   return response;
 }
@@ -269,7 +296,7 @@ export async function generateOllama({
       const line = rawLine.trim();
       if (!line) continue;
       signal.throwIfAborted();
-      const chunk = parseChunk(line);
+      const chunk = parseChunk(line, settings.apiKey);
       if (firstSeconds === undefined && (chunk.content || chunk.thinking || chunk.toolCalls.length)) {
         firstSeconds = (performance.now() - startedAt) / 1000;
       }

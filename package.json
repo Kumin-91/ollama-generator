@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "tsc && tsc --noEmit --strict --module CommonJS --target ES2021 --esModuleInterop --resolveJsonModule --skipLibCheck tests/config-types.ts && node --test tests/*.test.cjs",
     "dev": "lms dev",
     "push": "lms push"
   },
