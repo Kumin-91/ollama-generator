@@ -95,6 +95,24 @@ test('Tool calls accumulated across valid packets have a total limit',async t=>{
   await assert.rejects(generateOllama(request()),/limit.*tool calls/i);
 });
 
+test('Rejects duplicate tool IDs before emitting fragments from the invalid packet', async t => {
+  const text = [];
+  t.mock.method(globalThis, 'fetch', async () => packets(content('OK'), toolPacket,
+    { done: true, message: { content: 'late', tool_calls: [call()] } }));
+  await assert.rejects(generateOllama(request({ onContent: value => text.push(value) })), /duplicate tool call ID/i);
+  assert.deepEqual(text, ['OK']);
+});
+
+test('Rejects a packet over the remaining tool budget before emitting its fragments', async t => {
+  const text = [];
+  const first = {done:false, message:{tool_calls:Array.from({length:127}, (_, i) => call(String(i)))}};
+  const excess = {done:true, message:{thinking:'late', content:'late', tool_calls:[call('a'), call('b')]}};
+  t.mock.method(globalThis, 'fetch', async () => packets(first, excess));
+  const append = value => text.push(value);
+  await assert.rejects(generateOllama(request({onContent:append, onThinking:append})), /limit.*tool calls/i);
+  assert.deepEqual(text, []);
+});
+
 test('Invalid UTF-8 is rejected instead of rewriting tool arguments',async t=>{
   const prefix=Buffer.from('{"done":false,"message":{"tool_calls":[{"function":{"name":"run","arguments":{"text":"');
   const suffix=Buffer.from('"}}}]}}\n{"done":true}');

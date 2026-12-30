@@ -11,7 +11,7 @@
   },
   "license": "ISC",
   "dependencies": {
-    "@lmstudio/sdk": "1.4.0"
+    "@lmstudio/sdk": "2.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.14.8",

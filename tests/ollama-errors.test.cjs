@@ -72,6 +72,15 @@ test("Connection errors provide safe troubleshooting guidance", async t => {
   });
 });
 
+test("Malformed streaming JSON never exposes the rejected payload", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response('{"content":"private fragment'));
+  await assert.rejects(generateOllama(request()), error => {
+    assert.match(error.message, /invalid streaming JSON/i);
+    assert.doesNotMatch(error.stack, /private fragment/);
+    return true;
+  });
+});
+
 test("The SDK receives sanitized remote errors", async t => {
   const h = loopHarness({ config: { apiKey } });
   t.after(h.close);

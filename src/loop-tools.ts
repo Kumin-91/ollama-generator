@@ -7,14 +7,14 @@ type LoopTool = ToolSession["tools"][number];
 
 export async function openToolSession(ctl: PredictionLoopHandlerController): Promise<ToolSession> {
   ctl.abortSignal.throwIfAborted();
-  const pending = ctl.startToolUseSession().then(session => {
-    if (ctl.abortSignal.aborted) {
-      session[Symbol.dispose]();
-      ctl.abortSignal.throwIfAborted();
-    }
-    return session;
-  });
-  return await withAbort(pending, ctl.abortSignal);
+  const pending = ctl.startToolUseSession();
+  try {
+    return await withAbort(pending, ctl.abortSignal);
+  } catch (error) {
+    // The session may become ready after cancellation, including during handoff.
+    void pending.then(session => session[Symbol.dispose]()).catch(() => {});
+    throw error;
+  }
 }
 
 export function prepareLoopTools(tools: ToolSession["tools"]) {
@@ -51,7 +51,7 @@ export async function executeLoopTool(
   const status = ctl.createToolStatus(callId, { type: "toolCallQueued" });
   const result = (content: string): OllamaMessage => {
     ctl.createContentBlock({ roleOverride: "tool" }).appendToolResult({
-      callId, toolCallRequestId: call.id, content,
+      callId, toolCallRequestId: call.id, name: fn.name, content,
     });
     return { role: "tool", content, tool_call_id: call.id, tool_name: fn.name };
   };

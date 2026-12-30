@@ -62,7 +62,7 @@ const usagePacket = (overrides = {}) => ({
 test("Native statistics do not invent invalid usage or divide by zero", async (t) => {
   for (const packet of [
     {done:true},
-    usagePacket({prompt_eval_count:-1,eval_count:1.5,eval_duration:-1}),
+    usagePacket({prompt_eval_count:-1,eval_count:1.5,eval_duration:-1,total_duration:-1}),
     usagePacket({prompt_eval_count:Number.MAX_SAFE_INTEGER,eval_count:1,eval_duration:0}),
     usagePacket({prompt_eval_count:0,eval_count:0,eval_duration:0}),
   ]) {
@@ -71,6 +71,7 @@ test("Native statistics do not invent invalid usage or divide by zero", async (t
       messages:[],tools:[],options:{},signal:new AbortController().signal,onContent(){},onThinking(){}});
     const {stats}=nativeGenerationInfo("test",result,true);
     assert.equal(stats.tokensPerSecond,undefined);
+    assert.equal(stats.totalTimeSec,undefined);
     assert.equal(stats.totalTokensCount,packet.prompt_eval_count===0?0:undefined);
     assert.equal(stats.predictedTokensCount,Number.isSafeInteger(packet.eval_count)&&packet.eval_count>=0?packet.eval_count:undefined);
   }

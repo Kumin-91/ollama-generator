@@ -96,6 +96,9 @@ export function resolveOllamaSettings(input: OllamaSettingsInput): OllamaSetting
   if (/[\x00-\x1f\x7f]/.test(inputUrl)) {
     throw new Error("Ollama Server URL must not contain control characters.");
   }
+  if (inputUrl.includes("\\") || !/^https?:\/\/[^/?#\\]+/i.test(inputUrl)) {
+    throw new Error("Enter a valid HTTP or HTTPS Ollama Server URL.");
+  }
 
   let url: URL;
   try {

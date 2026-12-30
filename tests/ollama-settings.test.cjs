@@ -40,6 +40,21 @@ test("Rejects URL credentials without exposing input", () => {
   assert.throws(() => resolveOllamaSettings({ ...defaults, apiKey: "token\r\nheader" }), /line breaks/);
 });
 
+test("Rejects ambiguous authority and backslashes without exposing credentials", () => {
+  for (const serverUrl of [
+    "https:///proxy/api", "https:////proxy/api", "https://\\proxy/api",
+    "https://ollama.lan\\proxy/api", "https://ollama.lan/proxy\\api",
+  ]) {
+    assert.throws(() => resolveOllamaSettings({ ...defaults, serverUrl, apiKey: "do-not-log" }), error => {
+      assert.match(error.message, /Ollama Server URL/);
+      assert.doesNotMatch(error.message, /do-not-log/);
+      return true;
+    });
+  }
+  assert.equal(resolveOllamaSettings({ ...defaults, serverUrl: "https://[::1]:11434/a%2Fb/api" }).serverUrl,
+    "https://[::1]:11434/a%2Fb");
+});
+
 test("Rejects empty query and fragment delimiters before they can change the request path", () => {
   for (const suffix of ["?", "#", "?#", "/api?", "/v1#"]) {
     assert.throws(() => resolveOllamaSettings({ ...defaults, serverUrl: defaults.serverUrl + suffix }), /query, or a fragment/);

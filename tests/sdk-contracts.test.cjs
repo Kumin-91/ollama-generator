@@ -11,13 +11,18 @@ test('Tool completion updates satisfy the actual installed SDK wire schema',asyn
   let clock=0,round=0;
   t.mock.method(performance,'now',()=>clock+=0.125);
   t.mock.method(globalThis,'fetch',async()=>++round===1
-    ?packets({done:false,message:{tool_calls:[{function:{name:'run',arguments:{}}}]}},{done:true})
-    :packets({done:false,message:{content:'Done'}},{done:true}));
+    ?packets({done:false,message:{tool_calls:[{function:{name:'run',arguments:{}}}]}},{done:true,total_duration:800000000})
+    :packets({done:false,message:{content:'Done'}},{done:true,total_duration:1250000000}));
   assert.equal((await h.run()).type,'complete');
-  for(const update of h.updates){
+  const updates = h.updates.map(update => {
     const parsed=processingUpdateSchema.safeParse(update);
     assert.equal(parsed.success,true,JSON.stringify({update,issues:parsed.error?.issues}));
-  }
+    return parsed.data;
+  });
+  assert.deepEqual(updates.filter(update => update.type === 'contentBlock.attachGenInfo')
+    .map(update => update.genInfo.stats.totalTimeSec), [0.8, 1.25]);
+  assert.deepEqual(updates.filter(update => update.type === 'contentBlock.appendToolResult')
+    .map(update => update.name), ['run']);
 });
 
 for (const phase of ['needsNaming', 'suggestName']) {

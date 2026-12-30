@@ -91,6 +91,7 @@ export function nativeGenerationInfo(
         && usage.outputSeconds > 0 ? usage.outputTokens / usage.outputSeconds : undefined,
       predictedTokensCount: usage?.outputTokens,
       timeToFirstTokenSec: result.firstSeconds,
+      totalTimeSec: usage?.totalSeconds,
       ...(contextUsage ? {
         promptTokensCount: usage?.promptTokens,
         totalTokensCount: totalTokens,

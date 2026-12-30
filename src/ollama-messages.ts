@@ -22,7 +22,7 @@ async function readImages(
   const images: string[] = [];
   for (const file of files) {
     signal.throwIfAborted();
-    // SDK 1.4 cannot resolve a file path for inline Base64 handles.
+    // The SDK cannot resolve a file path for inline Base64 handles.
     const image = file.identifier.startsWith("base64:")
       ? file.identifier.slice("base64:".length)
       : (await readFile(await withAbort(file.getFilePath(), signal), { signal })).toString("base64");

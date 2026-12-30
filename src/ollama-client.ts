@@ -27,6 +27,7 @@ export interface OllamaUsage {
   promptTokens?: number;
   outputTokens?: number;
   outputSeconds?: number;
+  totalSeconds?: number;
 }
 
 interface OllamaChunk {
@@ -89,7 +90,7 @@ function remoteError(message: string, apiKey?: string): Error {
   return new Error(masked.length > 500 ? `${masked.slice(0, 497)}...` : masked);
 }
 
-function parseChunk(line: string, apiKey?: string): OllamaChunk {
+function parseChunk(line: string, callIds: Set<string>, apiKey?: string): OllamaChunk {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -108,16 +109,26 @@ function parseChunk(line: string, apiKey?: string): OllamaChunk {
     || (message.tool_calls !== undefined && !Array.isArray(message.tool_calls))) {
     throw new Error("Ollama returned an invalid chat message.");
   }
+  const calls = message.tool_calls ?? [];
+  if (callIds.size + calls.length > MAX_TOOL_CALLS) {
+    throw new Error(`Ollama exceeded the limit of ${MAX_TOOL_CALLS} tool calls per request.`);
+  }
+  const toolCalls = calls.map(parseToolCall);
+  for (const call of toolCalls) {
+    if (callIds.has(call.id)) throw new Error("Ollama returned a duplicate tool call ID.");
+    callIds.add(call.id);
+  }
   return {
     done: value.done,
     ...(value.done && typeof value.done_reason === "string" ? { doneReason: value.done_reason } : {}),
     content: message.content ?? "",
     thinking: message.thinking ?? "",
-    toolCalls: (message.tool_calls ?? []).map(parseToolCall),
+    toolCalls,
     ...(value.done ? { usage: {
       promptTokens: nonnegativeInteger(value.prompt_eval_count),
       outputTokens: nonnegativeInteger(value.eval_count),
       outputSeconds: durationSeconds(value.eval_duration),
+      totalSeconds: durationSeconds(value.total_duration),
     } } : {}),
   };
 }
@@ -296,19 +307,14 @@ export async function generateOllama({
       const line = rawLine.trim();
       if (!line) continue;
       signal.throwIfAborted();
-      const chunk = parseChunk(line, settings.apiKey);
+      const chunk = parseChunk(line, callIds, settings.apiKey);
       if (firstSeconds === undefined && (chunk.content || chunk.thinking || chunk.toolCalls.length)) {
         firstSeconds = (performance.now() - startedAt) / 1000;
       }
       if (chunk.thinking) onThinking(chunk.thinking);
       signal.throwIfAborted();
       if (chunk.content) onContent(chunk.content);
-      for (const call of chunk.toolCalls) {
-        if (toolCalls.length >= MAX_TOOL_CALLS) throw new Error("Ollama exceeded the limit of 128 tool calls per request.");
-        if (callIds.has(call.id)) throw new Error("Ollama returned a duplicate tool call ID.");
-        callIds.add(call.id);
-        toolCalls.push(call);
-      }
+      toolCalls.push(...chunk.toolCalls);
       signal.throwIfAborted();
       // Tool calls are available only after a successful, complete stream.
       if (chunk.done) return { toolCalls, usage: chunk.usage, firstSeconds, doneReason: chunk.doneReason };

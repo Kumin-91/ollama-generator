@@ -194,6 +194,17 @@ test('Cancellation while tool sessions initialize disposes a late session',async
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(disposed,1);
 });
+test('Cancellation during tool session handoff disposes the ready session',async ()=>{
+  const {openToolSession}=require('../dist/loop-tools.js');
+  const abort=new AbortController();let disposed=0;
+  const pending=openToolSession({abortSignal:abort.signal,startToolUseSession:()=>Promise.resolve({
+    tools:[],[Symbol.dispose](){disposed++;},
+  })});
+  queueMicrotask(()=>abort.abort());
+  await assert.rejects(pending,{name:'AbortError'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(disposed,1);
+});
 test('Multiple requested tools retain distinct UI IDs and matching results',async t=>{
   const h=setup(t,{providers,invoke:call=>call.arguments.a+call.arguments.b});let round=0;
   t.mock.method(globalThis,'fetch',async (_url,request)=>{
